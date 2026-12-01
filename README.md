@@ -56,6 +56,35 @@ nix build .#scarlet-rust-toolchain -L --accept-flake-config
 The Rust fork source is fetched internally with shallow submodule checkout.
 Consumers should not override or supply the fork source themselves.
 
+## Building Scarlet software
+
+`lib.buildRustPackage` builds a Cargo package for a Scarlet target with this
+toolchain, offline in the Nix sandbox. It supplies the target, the standard
+library and its build-std dependencies (`scarlet-rust-library-vendor`); the
+calling project supplies its source, Cargo configuration and lock hash, and
+any fixes its own dependencies need (`vendorFixup`).
+
+```nix
+scarlet-rust-nix.lib.buildRustPackage {
+  inherit pkgs;
+  name = "hello-aarch64";
+  src = ./.;
+  cargoHash = "sha256-...";
+  target = "aarch64-unknown-scarlet";
+  bins = [ "hello" ];
+}
+```
+
+`lib.vendorCargoDeps` returns the same offline sources on their own, with a
+`.cargo/config.toml` source-replacement file, for tools that run Cargo
+themselves (for example scarlet-sdk's `lib.mkKernel` as `cargoConfig`).
+
+The result holds `bin/<name>` for each binary and `lib/lib<name>.so` for a
+cdylib. Embedded source paths are trimmed. Cargo hashes the absolute path of
+a path dependency outside the workspace root into symbol names, so builds
+outside Linux's fixed `/build` directory run in a fixed directory below
+`/private/tmp/scarlet-rust-package`, one build per package name at a time.
+
 ## Updating the Rust fork revision
 
 This repository treats the Rust fork's `scarlet-target` branch as the packaged
