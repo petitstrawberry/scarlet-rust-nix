@@ -75,6 +75,10 @@ scarlet-rust-nix.lib.buildRustPackage {
 }
 ```
 
+`lib.vendorCargoDeps` returns the same offline sources on their own, with a
+`.cargo/config.toml` source-replacement file, for tools that run Cargo
+themselves (for example scarlet-sdk's `lib.mkKernel` as `cargoConfig`).
+
 The result holds `bin/<name>` for each binary and `lib/lib<name>.so` for a
 cdylib. Embedded source paths are trimmed. Cargo hashes the absolute path of
 a path dependency outside the workspace root into symbol names, so builds

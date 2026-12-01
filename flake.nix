@@ -85,6 +85,18 @@
           // args
         );
 
+      # Offline Cargo sources for a lock plus the standard library; see
+      # nix/cargo-deps.nix. Useful where a tool other than buildRustPackage
+      # runs Cargo, such as scarlet-sdk's lib.mkKernel (cargoConfig).
+      lib.vendorCargoDeps =
+        { pkgs, ... }@args:
+        import ./nix/cargo-deps.nix (
+          {
+            libraryVendor = self.packages.${pkgs.stdenv.hostPlatform.system}.scarlet-rust-library-vendor;
+          }
+          // args
+        );
+
       packages = forAllSystems (
         system:
         let
