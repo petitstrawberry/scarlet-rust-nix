@@ -61,10 +61,30 @@
 
       rustRev = "7baa456b9c56ae7e48348672d7daa508bd194a88";
       rustHash = "sha256-k1Df+SyE66ckp7g31UiFMGD0AM6llXTX9xfCjeSwLLY=";
+      # Vendored crates of library/Cargo.lock at rustRev; update with rustRev.
+      libraryVendorHash = "sha256-8XV6J9hMZ9cQ1I6GxEtF3WaOeqaE+WkMTc67mV6O60g=";
 
       forAllSystems = f: lib.genAttrs systems (system: f system);
     in
     {
+      # Build a Cargo package for a Scarlet target; see nix/rust-package.nix.
+      #   scarlet-rust-nix.lib.buildRustPackage {
+      #     inherit pkgs; name = "hello"; src = ./.; cargoHash = "sha256-...";
+      #     target = "aarch64-unknown-scarlet"; bins = [ "hello" ];
+      #   }
+      lib.buildRustPackage =
+        { pkgs, ... }@args:
+        let
+          packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+        in
+        import ./nix/rust-package.nix (
+          {
+            toolchain = packages.scarlet-rust-toolchain;
+            libraryVendor = packages.scarlet-rust-library-vendor;
+          }
+          // args
+        );
+
       packages = forAllSystems (
         system:
         let
@@ -146,6 +166,17 @@
           scarlet-rust-bootstrap-cargo-deps = vendoredRustSrc;
           inherit scarlet-rustc;
           inherit scarlet-rust-toolchain;
+          # Crates of the standard library workspace, for build-std in offline
+          # project builds (lib.buildRustPackage). It depends only on the lock
+          # in the toolchain's rust-src.
+          scarlet-rust-library-vendor = pkgs.rustPlatform.fetchCargoVendor {
+            name = "scarlet-rust-library";
+            src = pkgs.runCommand "scarlet-rust-library-lock" { } ''
+              mkdir $out
+              cp ${scarlet-rust-toolchain}/lib/rustlib/src/rust/library/Cargo.lock $out/
+            '';
+            hash = libraryVendorHash;
+          };
           default = scarlet-rust-toolchain;
         }
       );
