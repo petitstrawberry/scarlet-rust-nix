@@ -25,6 +25,9 @@
   # Shell commands run on a writable copy of the vendored crates ($vendor),
   # for dependency fixes a project needs.
   vendorFixup ? "",
+  # Prebuilt offline sources (lib.vendorCargoDeps) in place of lockFile's,
+  # to share one vendor tree between packages of a workspace.
+  cargoDeps ? null,
   target,
   package ? null,
   bins ? [ ],
@@ -50,7 +53,7 @@ let
   profile = if release then "release" else "debug";
   locked = lockFile != null;
 
-  vendor = import ./cargo-deps.nix {
+  vendor = if cargoDeps != null then cargoDeps else import ./cargo-deps.nix {
     inherit pkgs libraryVendor name;
     lockFile = if locked then "${src}/${lockFile}" else null;
     hash = cargoHash;
