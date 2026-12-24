@@ -20,6 +20,7 @@ Each host toolchain contains libraries for:
 - `riscv32gc-unknown-scarlet`
 - `riscv64gc-unknown-scarlet`
 - `aarch64-unknown-scarlet`
+- `x86_64-unknown-scarlet`
 - `riscv64gc-unknown-none-elf`
 - `aarch64-unknown-none`
 - `wasm32-unknown-unknown`
@@ -201,6 +202,7 @@ $out/
     <host-triple>/
     riscv64gc-unknown-scarlet/
     aarch64-unknown-scarlet/
+    x86_64-unknown-scarlet/
     riscv64gc-unknown-none-elf/
     aarch64-unknown-none/
     wasm32-unknown-unknown/

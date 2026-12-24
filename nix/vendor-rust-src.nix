@@ -11,8 +11,8 @@
 
 let
   outputHashes = {
-    x86_64-linux = "sha256-1soEWgKbJL3B9L9MXk7SufINiRQBs/W+RGPi4Rp46eg=";
-    aarch64-linux = "sha256-1soEWgKbJL3B9L9MXk7SufINiRQBs/W+RGPi4Rp46eg=";
+    x86_64-linux = "sha256-9pDb/vZVrnWQOIsB/AZmg6xWSssSRlBCeopXkW+hYdI=";
+    aarch64-linux = "sha256-9pDb/vZVrnWQOIsB/AZmg6xWSssSRlBCeopXkW+hYdI=";
     aarch64-darwin = "sha256-m3J/r1vllZUOl7z48gh59Sx3oCKLkwG/1TwvLnd0H20=";
   };
 in

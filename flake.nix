@@ -40,6 +40,7 @@
         "riscv32gc-unknown-scarlet"
         "riscv64gc-unknown-scarlet"
         "aarch64-unknown-scarlet"
+        "x86_64-unknown-scarlet"
       ];
 
       upstreamTargetTriples = [
@@ -59,8 +60,8 @@
       ];
       noOptimizedCompilerBuiltinsTargetTriples = scarletTargetTriples ++ nixpkgsCompilerTargetTriples;
 
-      rustRev = "7baa456b9c56ae7e48348672d7daa508bd194a88";
-      rustHash = "sha256-k1Df+SyE66ckp7g31UiFMGD0AM6llXTX9xfCjeSwLLY=";
+      rustRev = "8f8a368fd311aea03ff2130da1ab88e8174110be";
+      rustHash = "sha256-SDpCWT19YflCrvViMOtIHx9KnLp3TLdG3exQxY4ciig=";
       # Vendored crates of library/Cargo.lock at rustRev; update with rustRev.
       libraryVendorHash = "sha256-8XV6J9hMZ9cQ1I6GxEtF3WaOeqaE+WkMTc67mV6O60g=";
 
