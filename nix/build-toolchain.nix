@@ -47,7 +47,11 @@ let
     "--set=target.${target}.rpath=false"
   ]) (lib.filter (target:
     lib.hasSuffix "-unknown-scarlet" target
-    && (lib.hasPrefix "aarch64-" target || lib.hasPrefix "riscv64" target)
+    && (
+      lib.hasPrefix "aarch64-" target
+      || lib.hasPrefix "riscv64" target
+      || lib.hasPrefix "x86_64-" target
+    )
   ) targetTriples);
 
   baseRustc = callPackage "${nixpkgsPath}/pkgs/development/compilers/rust/rustc.nix" {

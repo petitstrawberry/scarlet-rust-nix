@@ -11,9 +11,9 @@
 
 let
   outputHashes = {
-    x86_64-linux = "sha256-1soEWgKbJL3B9L9MXk7SufINiRQBs/W+RGPi4Rp46eg=";
-    aarch64-linux = "sha256-1soEWgKbJL3B9L9MXk7SufINiRQBs/W+RGPi4Rp46eg=";
-    aarch64-darwin = "sha256-m3J/r1vllZUOl7z48gh59Sx3oCKLkwG/1TwvLnd0H20=";
+    x86_64-linux = "sha256-GYMw7srnd2hECHZ0WGD7fKBcmoFHCDvVy62VpoXDNA0=";
+    aarch64-linux = "sha256-GYMw7srnd2hECHZ0WGD7fKBcmoFHCDvVy62VpoXDNA0=";
+    aarch64-darwin = "sha256-p8AXnUn5Nmp5jGR/WB65V3YFmOC1LzM78f48AH57+gI=";
   };
 in
 stdenvNoCC.mkDerivation {
