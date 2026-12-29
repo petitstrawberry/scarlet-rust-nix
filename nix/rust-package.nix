@@ -49,7 +49,8 @@
   # variables it names in its source.
   env ? { },
   nativeBuildInputs ? [ ],
-  # Runs before the requested binaries and cdylibs are compiled.
+  # Runs before the package's own build script, and before the requested
+  # binaries and cdylibs are compiled.
   preBuild ? "",
   postInstall ? "",
 }:
@@ -136,7 +137,7 @@ let
             let
               relative = lib.removePrefix "${base}/" path;
             in
-            source.dir == "."
+            lib.elem "." kept
             || lib.any (
               keep: relative == keep || lib.hasPrefix "${keep}/" relative || lib.hasPrefix "${relative}/" keep
             ) kept;
@@ -184,6 +185,25 @@ let
   ) plan.units;
 
   isRoot = index: lib.elem index plan.roots;
+  # Runs of the build script of the package being built.
+  rootScripts = lib.concatMap (
+    index:
+    lib.filter (dep: (lib.elemAt plan.units dep).kind == "run") (
+      map (dep: dep.unit) (lib.elemAt plan.units index).deps
+    )
+  ) plan.roots;
+
+  # What build scripts, preBuild and postInstall find in PATH.
+  tools = [
+    toolchain
+    pkgs.llvmPackages_21.clang-unwrapped
+    pkgs.llvmPackages_21.bintools-unwrapped
+    pkgs.python3
+    pkgs.perl
+    pkgs.cmake
+    pkgs.ninja
+  ]
+  ++ nativeBuildInputs;
 
   buildUnit =
     index: unit:
@@ -217,22 +237,10 @@ let
         final = lib.optionalString unit.final "1";
         crateRoot = source.root;
         crateDir = source.dir;
-        nativeBuildInputs = [
-          toolchain
-        ]
-        ++ lib.optionals isRun (
-          [
-            pkgs.llvmPackages_21.clang-unwrapped
-            pkgs.llvmPackages_21.bintools-unwrapped
-            pkgs.python3
-            pkgs.perl
-            pkgs.cmake
-            pkgs.ninja
-          ]
-          ++ nativeBuildInputs
-        )
-        ++ lib.optionals (root && preBuild != "") ([ pkgs.python3 ] ++ nativeBuildInputs);
-        buildCommand = "source ${./crate-unit.sh}";
+        nativeBuildInputs = if isRun || (root && preBuild != "") then tools else [ toolchain ];
+        buildCommand =
+          lib.optionalString (lib.elem index rootScripts && preBuild != "") "${preBuild}\n"
+          + "source ${./crate-unit.sh}";
         # The wrapper's -fzero-call-used-regs breaks C dependencies for Scarlet.
         hardeningDisable = [ "zerocallusedregs" ];
         RUSTC = "${toolchain}/bin/rustc";
@@ -282,7 +290,8 @@ in
 pkgs.stdenvNoCC.mkDerivation (
   env
   // {
-    inherit name postInstall nativeBuildInputs;
+    inherit name postInstall;
+    nativeBuildInputs = tools;
     passthru = {
       inherit bins libraries vendor units;
       plan = planFile;

@@ -13,9 +13,13 @@ export CARGO_MANIFEST_DIR=$crateDir
 export CARGO_MANIFEST_PATH=$crateDir/Cargo.toml
 export HOME=$TMPDIR
 
+# As deep as in Cargo's target directory: build scripts look for and write to
+# the directories above it.
+outDir=target/release/build/crate/out
+
 if [ "$unitKind" = run ]; then
-  mkdir -p "$out/out"
-  export OUT_DIR=$out/out TARGET=$unitTarget HOST=$hostTriple NUM_JOBS=$NIX_BUILD_CORES
+  mkdir -p "$out/$outDir"
+  export OUT_DIR=$out/$outDir TARGET=$unitTarget HOST=$hostTriple NUM_JOBS=$NIX_BUILD_CORES
   export MAKEFLAGS=$CARGO_MAKEFLAGS
   # Metadata of the `links` packages this one depends on.
   while read -r links dir; do
@@ -72,7 +76,7 @@ fi
 args=()
 while IFS= read -r arg; do [ -z "$arg" ] || args+=("$arg"); done <<< "$rustcFlags"
 if [ -n "$scriptOutput" ]; then
-  export OUT_DIR=$scriptOutput/out
+  export OUT_DIR=$scriptOutput/$outDir
   mapfile -t more < "$scriptOutput/rustc-args"
   args+=("${more[@]}")
   while IFS= read -r line; do export "${line?}"; done < "$scriptOutput/rustc-env"

@@ -146,7 +146,16 @@ LITERAL = re.compile(r'"((?:\.\./)+[^"\n]*)"')
 
 
 def outside_files(package_dir, root):
-    """Files of the project that a package reads from outside its directory."""
+    """Files of the project that a package reads from outside its directory.
+
+    A build script that walks up from its package may read anything in the
+    project, which "." stands for.
+    """
+    script = package_dir / "build.rs"
+    if script.exists():
+        text = script.read_text(errors="replace")
+        if "CARGO_MANIFEST_DIR" in text and re.search(r"\.(parent|ancestors)\(\)", text):
+            return ["."]
     found = set()
     for source in package_dir.rglob("*.rs"):
         text = source.read_text(errors="replace")
