@@ -4,4 +4,7 @@ fn main() {
     // Found by walking up from the package.
     let package = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     assert!(package.parent().unwrap().join("Cargo.lock").exists());
+    // Cargo's target directory is writable above OUT_DIR.
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::create_dir_all(out.join("../../../../doc")).unwrap();
 }
