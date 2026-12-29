@@ -193,6 +193,18 @@ let
     )
   ) plan.roots;
 
+  # What build scripts, preBuild and postInstall find in PATH.
+  tools = [
+    toolchain
+    pkgs.llvmPackages_21.clang-unwrapped
+    pkgs.llvmPackages_21.bintools-unwrapped
+    pkgs.python3
+    pkgs.perl
+    pkgs.cmake
+    pkgs.ninja
+  ]
+  ++ nativeBuildInputs;
+
   buildUnit =
     index: unit:
     let
@@ -225,21 +237,7 @@ let
         final = lib.optionalString unit.final "1";
         crateRoot = source.root;
         crateDir = source.dir;
-        nativeBuildInputs = [
-          toolchain
-        ]
-        ++ lib.optionals isRun (
-          [
-            pkgs.llvmPackages_21.clang-unwrapped
-            pkgs.llvmPackages_21.bintools-unwrapped
-            pkgs.python3
-            pkgs.perl
-            pkgs.cmake
-            pkgs.ninja
-          ]
-          ++ nativeBuildInputs
-        )
-        ++ lib.optionals (root && preBuild != "") ([ pkgs.python3 ] ++ nativeBuildInputs);
+        nativeBuildInputs = if isRun || (root && preBuild != "") then tools else [ toolchain ];
         buildCommand =
           lib.optionalString (lib.elem index rootScripts && preBuild != "") "${preBuild}\n"
           + "source ${./crate-unit.sh}";
@@ -292,7 +290,8 @@ in
 pkgs.stdenvNoCC.mkDerivation (
   env
   // {
-    inherit name postInstall nativeBuildInputs;
+    inherit name postInstall;
+    nativeBuildInputs = tools;
     passthru = {
       inherit bins libraries vendor units;
       plan = planFile;
