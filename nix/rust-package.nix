@@ -137,7 +137,7 @@ let
             let
               relative = lib.removePrefix "${base}/" path;
             in
-            source.dir == "."
+            lib.elem "." kept
             || lib.any (
               keep: relative == keep || lib.hasPrefix "${keep}/" relative || lib.hasPrefix "${relative}/" keep
             ) kept;
