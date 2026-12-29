@@ -98,15 +98,30 @@ def target_settings(config, target, values):
     return flags or flag_list(config.get("build", {}).get("rustflags")), linker
 
 
-def config_env(config):
+def config_env(config, cwd, root):
+    """The [env] table; a relative path as {"path": ...} from the project root."""
     env = {}
     for name, value in config.get("env", {}).items():
+        relative = isinstance(value, dict) and value.get("relative")
         if isinstance(value, dict):
-            if value.get("relative"):
-                fail(f"relative [env] entry {name} is not supported")
             value = value["value"]
-        env[name] = str(value)
+        env[name] = {"path": config_path(name, value, cwd, root)} if relative else str(value)
     return env
+
+
+def config_path(name, value, cwd, root):
+    # Relative to the parent of the .cargo directory that sets it, and the
+    # configuration nearest to the working directory wins.
+    for directory in (cwd, *cwd.parents):
+        for file in ("config.toml", "config"):
+            path = directory / ".cargo" / file
+            if path.is_file() and name in tomllib.loads(path.read_text()).get("env", {}):
+                target = Path(os.path.normpath(directory / value))
+                if target.is_relative_to(root):
+                    return str(target.relative_to(root))
+        if directory == root:
+            break
+    fail(f"[env] entry {name} is not a path of the project")
 
 
 # --- Packages and their sources ---------------------------------------------
@@ -121,7 +136,6 @@ class Sources:
         ]
 
     def locate(self, path):
-        # Vendored crates may be links to another vendor tree.
         for kind, root in self.roots:
             if Path(path).is_relative_to(root):
                 return kind, str(Path(path).relative_to(root))
@@ -233,6 +247,8 @@ def main():
     parser.add_argument("--root", required=True)
     parser.add_argument("--dir", required=True)
     parser.add_argument("--vendor", required=True)
+    # The trees that the crates of --vendor link to, as NAME=PATH.
+    parser.add_argument("--origin", action="append", default=[])
     parser.add_argument("--library", required=True)
     parser.add_argument("--target", required=True)
     parser.add_argument("--config", action="append", default=[])
@@ -242,7 +258,7 @@ def main():
     options = parser.parse_args()
 
     root = Path(options.root).resolve()
-    cwd = root / options.dir
+    cwd = Path(os.path.normpath(root / options.dir))
     sources = Sources(root, options.vendor, options.library)
     configs = [arg for config in options.config for arg in ("--config", config)]
     unstable = ["-Z", "unstable-options"]
@@ -269,8 +285,17 @@ def main():
         package = packages.get(unit["pkg_id"])
         return package or std_package(unit["pkg_id"], unit["target"]["src_path"])
 
-    provided = sorted(set(options.env_name) | set(config_env(config)))
+    configured = config_env(config, cwd, root)
+    provided = sorted(set(options.env_name) | set(configured))
     texts = {}
+    origins = [origin.split("=", 1) for origin in options.origin]
+
+    def origin_of(package_dir):
+        real = package_dir.resolve()
+        for name, path in origins:
+            if real.is_relative_to(path):
+                return name
+        fail(f"{package_dir} comes from none of the vendored trees")
 
     def reads_env(unit, unit_kind, package_dir):
         """The provided variables a unit may read.
@@ -326,10 +351,10 @@ def main():
         host = unit["platform"] is None
         is_std = unit.get("is_std", False)
 
-        if directory not in trees:
+        if (kind, directory) not in trees:
             # Libraries' source trees are cut from the project; keep what they
             # read elsewhere in it.
-            trees[directory] = outside_files(package_dir, root) if kind == "local" else []
+            trees[kind, directory] = outside_files(package_dir, root) if kind == "local" else []
 
         args = profile_args(unit["profile"], final, lto)
         for feature in unit["features"]:
@@ -381,7 +406,12 @@ def main():
             "name": f"{package['name']}-{package['version'].replace('+', '-')}"
                     + {"lib": "", "run": "-build", "build-script": "-build-script"}.get(unit_kind, f"-{unit_kind}"),
             "kind": unit_kind,
-            "source": {"kind": kind, "dir": directory, "files": trees[directory]},
+            "source": {
+                "kind": kind,
+                "dir": directory,
+                "files": trees[kind, directory],
+                "origin": origin_of(package_dir) if kind == "vendor" else None,
+            },
             "main": str(Path(target["src_path"]).relative_to(package_dir)),
             "crateName": crate_name,
             "target": target["name"],
@@ -407,7 +437,7 @@ def main():
         }
 
     json.dump(
-        {"units": plan, "roots": graph["roots"], "configEnv": config_env(config)},
+        {"units": plan, "roots": graph["roots"], "configEnv": configured},
         sys.stdout, indent=1, sort_keys=True,
     )
 

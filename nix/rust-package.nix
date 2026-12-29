@@ -90,7 +90,12 @@ let
     mkdir -p "$CARGO_HOME"
     cp ${vendor}/.cargo/config.toml "$CARGO_HOME/config.toml"
     python3 ${./crate-plan.py} --cargo ${toolchain}/bin/cargo --rustc ${toolchain}/bin/rustc \
-      --root "$TMPDIR/source" --dir ${lib.escapeShellArg dir} --vendor ${vendor.crates} --library ${library} \
+      --root "$TMPDIR/source" --dir ${lib.escapeShellArg dir} --library ${library} \
+      --vendor ${vendor} ${
+        lib.concatStringsSep " " (
+          lib.mapAttrsToList (origin: path: "--origin ${origin}=${path}") vendor.origins
+        )
+      } \
       --target ${target} \
       ${lib.escapeShellArgs (
         lib.concatMap (config: [ "--config" "${config}" ]) cargoConfigs
@@ -113,7 +118,7 @@ let
     else if source.kind == "vendor" then
       rec {
         root = builtins.path {
-          path = "${vendor.crates}/${source.dir}";
+          path = "${vendor.origins.${source.origin}}/${source.dir}";
           name = baseNameOf source.dir;
         };
         dir = root;
@@ -143,7 +148,11 @@ let
         remap = "${root}=.";
       };
 
-  providedEnv = plan.configEnv // env;
+  # A path in the configuration may lead to more files around it, so it points
+  # into the whole project.
+  providedEnv = lib.mapAttrs (
+    _: value: if lib.isAttrs value then "${src}/${value.path}" else value
+  ) plan.configEnv // env;
 
   # What a unit needs of those it depends on: libraries to find, and build
   # scripts whose native search paths the link needs.

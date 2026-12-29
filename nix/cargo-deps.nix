@@ -25,26 +25,55 @@ let
     inherit name hash;
     src = pkgs.runCommand "${name}-lock" { } "mkdir $out; cp ${lockFile} $out/Cargo.lock";
   };
-  # The crates alone, copied so that they hold no store path. Nix gives a
-  # source cut from a store path the references of that whole path, and with
-  # any reference each crate would differ with every lock file it appears in.
-  crates = pkgs.runCommand "${name}-crates" { } ''
-    vendor=$out
-    mkdir -p $vendor/${registry}
-    ${lib.optionalString locked ''
-      cp -RL ${vendored}/source-* $vendor/
-      chmod -R u+w $vendor
-    ''}
+  # Where each crate comes from. A project's fixes are kept as copies of just
+  # the crates they change: registering whole vendor trees again is slow.
+  # rust-package.nix cuts crates from these instead of from the result, whose
+  # references every crate would inherit and so differ with every lock file.
+  origins = {
+    library = libraryVendor;
+  }
+  // lib.optionalAttrs locked { inherit vendored; }
+  // lib.optionalAttrs (fixup != "") { inherit fixed; };
+  fixed = pkgs.runCommand "${name}-fixed-crates" { } ''
+    vendor=$TMPDIR/vendor
+    mkdir -p $out $vendor/${registry}
+    ${lib.optionalString locked "for tree in ${vendored}/source-*; do [ ! -e $tree ] || cp -R $tree $vendor/; done"}
+    chmod -R u+w $vendor
     for crate in ${libraryVendor}/${registry}/*; do
-      [ -e "$vendor/${registry}/$(basename "$crate")" ] || cp -RL "$crate" "$vendor/${registry}/"
+      [ -e "$vendor/${registry}/''${crate##*/}" ] || cp -R "$crate" $vendor/${registry}/
     done
     chmod -R u+w $vendor
+    touch $TMPDIR/copied
     ${fixup}
+    # Keep the crates with anything changed since, by ctime: copying a file
+    # over another can preserve its mtime.
+    cd $vendor
+    find . -mindepth 2 -newercm $TMPDIR/copied | cut -d/ -f2,3 | sort -u | while read -r crate; do
+      [ -d "$crate" ] || continue
+      mkdir -p "$out/''${crate%/*}"
+      cp -R "$crate" "$out/$crate"
+    done
   '';
 in
-pkgs.runCommand "${name}-sources" { passthru = { inherit crates; }; } ''
-  mkdir -p $out/.cargo
-  ln -s ${crates}/source-* $out/
+pkgs.runCommand "${name}-sources" { passthru = { inherit origins; }; } ''
+  mkdir -p $out/.cargo $out/${registry}
+  # The first origin that has a crate provides it.
+  for origin in ${
+    lib.concatMapStringsSep " " (origin: "${origins.${origin}}") (
+      lib.filter (origin: origins ? ${origin}) [ "fixed" "vendored" "library" ]
+    )
+  }; do
+    for tree in $origin/source-*; do
+      [ -d "$tree" ] || continue
+      mkdir -p "$out/''${tree##*/}"
+      for crate in "$tree"/*; do
+        link=$out/''${tree##*/}/''${crate##*/}
+        [ ! -d "$crate" ] || [ -e "$link" ] || missing+=("$crate")
+      done
+      [ -z "''${missing[*]}" ] || ln -s "''${missing[@]}" "$out/''${tree##*/}/"
+      missing=()
+    done
+  done
   substitute ${if locked then vendored else libraryVendor}/.cargo/config.toml \
-    $out/.cargo/config.toml --subst-var-by vendor ${crates}
+    $out/.cargo/config.toml --subst-var-by vendor $out
 ''
