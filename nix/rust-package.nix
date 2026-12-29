@@ -133,9 +133,10 @@ pkgs.stdenv.mkDerivation (
       export CARGO_TARGET_DIR="$TMPDIR/target"
       cd "$root/${dir}"
       # Panic locations embed source paths; trim them to package-relative ones.
+      # Cargo would otherwise take every core in each of Nix's parallel builds.
       cargo -Z trim-paths ${configArgs} \
         --config 'profile.${profile}.trim-paths="all"' \
-        ${cargoArgs}${lib.optionalString (rustcArgs != null) " -- ${rustcArgs}"}
+        ${cargoArgs} --jobs "$NIX_BUILD_CORES"${lib.optionalString (rustcArgs != null) " -- ${rustcArgs}"}
       runHook postBuild
     '';
     installPhase = ''
