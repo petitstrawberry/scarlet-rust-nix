@@ -4,8 +4,11 @@
 # standard library and offline dependencies. Projects own everything else
 # (what to build, their Cargo configuration and any dependency fixes).
 #
-# One call is one `cargo build` (or `cargo rustc`) invocation. The result has
-# `bin/<name>` for each binary and `lib/lib<name>.so` for the package's cdylib.
+# Cargo resolves the build into a plan (crate-plan.py), which is imported during
+# evaluation; each crate of it is then a derivation of its own. A crate's inputs
+# are its own source and what Cargo resolved for it, so packages share it across
+# projects and lock files. The result has `bin/<name>` for each binary and
+# `lib/lib<name>.so` for the package's cdylib.
 {
   pkgs,
   toolchain,
@@ -39,19 +42,22 @@
   # Cargo configuration files passed with --config.
   cargoConfigs ? [ ],
   extraCargoArgs ? [ ],
-  # `cargo rustc` with these rustc arguments (a shell string expanded in the
-  # build) instead of `cargo build`, for a single binary.
+  # Further rustc arguments (a shell string expanded in the build) for the
+  # requested binary or cdylib itself, as `cargo rustc` passes them.
   rustcArgs ? null,
-  # Environment and tools for build scripts.
+  # Environment and tools for build scripts. A crate's own compilation gets the
+  # variables it names in its source.
   env ? { },
   nativeBuildInputs ? [ ],
+  # Runs before the requested binaries and cdylibs are compiled.
   preBuild ? "",
   postInstall ? "",
 }:
 let
   inherit (pkgs) lib;
-  profile = if release then "release" else "debug";
   locked = lockFile != null;
+  library = "${toolchain}/lib/rustlib/src/rust/library";
+  hostTriple = pkgs.stdenv.hostPlatform.rust.rustcTarget;
 
   vendor = if cargoDeps != null then cargoDeps else import ./cargo-deps.nix {
     inherit pkgs libraryVendor name;
@@ -60,9 +66,9 @@ let
     fixup = vendorFixup;
   };
 
-  cargoArgs = lib.escapeShellArgs (
+  cargoArgs =
     [
-      (if rustcArgs == null then "build" else "rustc")
+      "build"
       "--offline"
       "--target"
       target
@@ -74,82 +80,218 @@ let
     ++ lib.optional (libraries != [ ]) "--lib"
     ++ lib.optional (!defaultFeatures) "--no-default-features"
     ++ lib.optionals (features != [ ]) [ "--features" (lib.concatStringsSep "," features) ]
-    ++ extraCargoArgs
+    ++ extraCargoArgs;
+
+  # The build as Cargo resolves it.
+  planFile = pkgs.runCommand "${name}-plan.json" { nativeBuildInputs = [ pkgs.python3 toolchain ]; } ''
+    cp -R ${src} "$TMPDIR/source"
+    chmod -R u+w "$TMPDIR/source"
+    export CARGO_HOME="$TMPDIR/cargo-home" RUSTC=${toolchain}/bin/rustc
+    mkdir -p "$CARGO_HOME"
+    cp ${vendor}/.cargo/config.toml "$CARGO_HOME/config.toml"
+    python3 ${./crate-plan.py} --cargo ${toolchain}/bin/cargo --rustc ${toolchain}/bin/rustc \
+      --root "$TMPDIR/source" --dir ${lib.escapeShellArg dir} --vendor ${vendor.crates} --library ${library} \
+      --target ${target} \
+      ${lib.escapeShellArgs (
+        lib.concatMap (config: [ "--config" "${config}" ]) cargoConfigs
+        ++ lib.concatMap (variable: [ "--env-name" variable ]) (lib.attrNames env)
+      )} \
+      -- ${lib.escapeShellArgs cargoArgs} > $out
+  '';
+  plan = lib.importJSON planFile;
+
+  # A crate's source as a store path of its content alone. A local package
+  # keeps its place in the project, with the files it reads around it.
+  sourceOf =
+    source:
+    if source.kind == "std" then
+      rec {
+        root = library;
+        dir = "${root}/${source.dir}";
+        remap = "${library}=/rustc/library";
+      }
+    else if source.kind == "vendor" then
+      rec {
+        root = builtins.path {
+          path = "${vendor.crates}/${source.dir}";
+          name = baseNameOf source.dir;
+        };
+        dir = root;
+        remap = "${root}=${baseNameOf source.dir}";
+      }
+    else
+      let
+        base = "${src}";
+        kept = [ source.dir ] ++ source.files;
+        root = builtins.path {
+          path = base;
+          name = "source";
+          filter =
+            path: _:
+            let
+              relative = lib.removePrefix "${base}/" path;
+            in
+            source.dir == "."
+            || lib.any (
+              keep: relative == keep || lib.hasPrefix "${keep}/" relative || lib.hasPrefix "${relative}/" keep
+            ) kept;
+        };
+      in
+      {
+        inherit root;
+        dir = if source.dir == "." then root else "${root}/${source.dir}";
+        remap = "${root}=.";
+      };
+
+  providedEnv = plan.configEnv // env;
+
+  # What a unit needs of those it depends on: libraries to find, and build
+  # scripts whose native search paths the link needs.
+  reach = map (
+    unit:
+    let
+      direct = map (dep: dep.unit) unit.deps;
+      add =
+        index: result:
+        let
+          dep = lib.elemAt plan.units index;
+          # Ordered by hash: indices differ between plans.
+          key = "${dep.crateName}-${dep.hash}";
+          below = lib.elemAt reach index;
+        in
+        if dep.kind == "lib" then
+          {
+            libraries = result.libraries // below.libraries // { ${key} = index; };
+            scripts = result.scripts // below.scripts;
+          }
+        else if dep.kind == "proc-macro" then
+          result // { libraries = result.libraries // { ${key} = index; }; }
+        else if dep.kind == "run" then
+          result // { scripts = result.scripts // { ${key} = index; }; }
+        else
+          result;
+    in
+    lib.foldr add { libraries = { }; scripts = { }; } direct
+  ) plan.units;
+
+  isRoot = index: lib.elem index plan.roots;
+
+  buildUnit =
+    index: unit:
+    let
+      source = sourceOf unit.source;
+      reached = lib.elemAt reach index;
+      kindOf = dep: (lib.elemAt plan.units dep.unit).kind;
+      depsOf = kinds: lib.filter (dep: lib.elem (kindOf dep) kinds) unit.deps;
+      isRun = unit.kind == "run";
+      scripts = depsOf [ "run" ];
+      externs = map (
+        dep:
+        let
+          built = lib.elemAt plan.units dep.unit;
+          options = lib.optionalString (dep.options != "") "${dep.options}:";
+          extension = if built.kind == "proc-macro" then pkgs.stdenv.hostPlatform.extensions.sharedLibrary else ".rlib";
+        in
+        "${options}${dep.extern}=${units.${toString dep.unit}}/lib/lib${built.crateName}-${built.hash}${extension}"
+      ) (depsOf [ "lib" "proc-macro" ]);
+      root = isRoot index && unit.final;
+    in
+    pkgs.stdenv.mkDerivation (
+      lib.filterAttrs (variable: _: lib.elem variable unit.readsEnv) providedEnv
+      // unit.env
+      // unit.scriptEnv
+      // {
+        inherit (unit) name crateName edition main;
+        unitKind = unit.kind;
+        unitHash = unit.hash;
+        targetName = unit.target;
+        final = lib.optionalString unit.final "1";
+        crateRoot = source.root;
+        crateDir = source.dir;
+        nativeBuildInputs = [
+          toolchain
+        ]
+        ++ lib.optionals isRun (
+          [
+            pkgs.llvmPackages_21.clang-unwrapped
+            pkgs.llvmPackages_21.bintools-unwrapped
+            pkgs.python3
+            pkgs.perl
+            pkgs.cmake
+            pkgs.ninja
+          ]
+          ++ nativeBuildInputs
+        )
+        ++ lib.optionals (root && preBuild != "") ([ pkgs.python3 ] ++ nativeBuildInputs);
+        buildCommand = "source ${./crate-unit.sh}";
+        # The wrapper's -fzero-call-used-regs breaks C dependencies for Scarlet.
+        hardeningDisable = [ "zerocallusedregs" ];
+        RUSTC = "${toolchain}/bin/rustc";
+      }
+      // lib.optionalAttrs isRun {
+        inherit hostTriple;
+        unitTarget = if unit.host then hostTriple else target;
+        CARGO = "${toolchain}/bin/cargo";
+        RUSTDOC = "${toolchain}/bin/rustdoc";
+        # cc-rs uses plain Clang for Scarlet C code; Scarlet has no Nix C toolchain.
+        TARGET_CC = "${pkgs.llvmPackages_21.clang-unwrapped}/bin/clang";
+        CFLAGS_riscv32gc_unknown_scarlet = "-march=rv32gc -mabi=ilp32d";
+        buildScript = units.${toString (lib.head (depsOf [ "build-script" ])).unit};
+        linkedScripts = lib.concatMapStrings (
+          dep:
+          let
+            links = (lib.elemAt plan.units dep.unit).links;
+          in
+          lib.optionalString (links != null) "${links} ${units.${toString dep.unit}}\n"
+        ) scripts;
+      }
+      // lib.optionalAttrs (!isRun) {
+        preBuild = lib.optionalString root preBuild;
+        extraRustcArgs = lib.optionalString (root && rustcArgs != null) rustcArgs;
+        scriptOutput = lib.optionalString (scripts != [ ]) "${units.${toString (lib.head scripts).unit}}";
+        nativeScripts = map (dep: units.${toString dep}) (lib.attrValues reached.scripts);
+        rustcFlags = lib.concatStringsSep "\n" (
+          unit.args
+          # Only a plain cdylib is looked up by its bare name.
+          ++ lib.optionals (lib.elem unit.kind [ "lib" "proc-macro" ]) [ "-C" "extra-filename=-${unit.hash}" ]
+          ++ [ "--remap-path-prefix=${source.remap}" ]
+          ++ lib.concatMap (extern: [ "--extern" extern ]) externs
+          ++ lib.concatMap (dep: [ "-L" "dependency=${units.${toString dep}}/lib" ]) (
+            lib.attrValues reached.libraries
+          )
+        );
+      }
+    );
+
+  units = lib.listToAttrs (
+    lib.imap0 (index: unit: lib.nameValuePair (toString index) (buildUnit index unit)) plan.units
   );
-  configArgs = lib.escapeShellArgs (lib.concatMap (config: [ "--config" "${config}" ]) cargoConfigs);
+  rootUnits = map (index: units.${toString index}) (
+    lib.filter (index: (lib.elemAt plan.units index).final) plan.roots
+  );
 in
-pkgs.stdenv.mkDerivation (
+pkgs.stdenvNoCC.mkDerivation (
   env
   // {
-    inherit name preBuild postInstall;
-    passthru = { inherit bins libraries vendor; };
-    dontUnpack = true;
-    # cmake and ninja are tools for build scripts, not this derivation's phases.
-    dontUseCmakeConfigure = true;
-    dontUseNinjaBuild = true;
-    dontUseNinjaInstall = true;
-    # The wrapper's -fzero-call-used-regs breaks C dependencies for Scarlet.
-    hardeningDisable = [ "zerocallusedregs" ];
-    nativeBuildInputs = [
-      toolchain
-      pkgs.llvmPackages_21.clang-unwrapped
-      pkgs.llvmPackages_21.bintools-unwrapped
-      pkgs.python3
-      pkgs.perl
-      pkgs.flock
-      pkgs.cmake
-      pkgs.ninja
-    ]
-    ++ nativeBuildInputs;
-    # cc-rs uses plain Clang for Scarlet C code; Scarlet has no Nix C toolchain.
-    TARGET_CC = "${pkgs.llvmPackages_21.clang-unwrapped}/bin/clang";
-    CFLAGS_riscv32gc_unknown_scarlet = "-march=rv32gc -mabi=ilp32d";
-    RUSTC = "${toolchain}/bin/rustc";
-    buildPhase = ''
-      runHook preBuild
-      # Cargo hashes the absolute path of a path dependency outside the
-      # workspace root into symbol names. Linux builds always run in /build.
-      # Elsewhere the build directory is random, so use a fixed path named after
-      # this package, serialized by a lock file. Builds run as different build
-      # users, so the directory and every tree left in it stay writable by all.
-      if [ "$NIX_BUILD_TOP" = /build ]; then
-        root=/build/source
-      else
-        base=/private/tmp/scarlet-rust-package
-        mkdir -p "$base"
-        chmod 0777 "$base" 2>/dev/null || true
-        root=$base/${name}
-        exec 9>>"$root.lock"
-        chmod 0666 "$root.lock" 2>/dev/null || true
-        flock 9
-        trap 'rm -rf "$root"' EXIT
-        rm -rf "$root"
-      fi
-      cp -R ${src} "$root"
-      chmod -R a+rwX "$root"
-      export CARGO_HOME="$TMPDIR/cargo-home"
-      mkdir -p "$CARGO_HOME"
-      cp ${vendor}/.cargo/config.toml "$CARGO_HOME/config.toml"
-      export CARGO_TARGET_DIR="$TMPDIR/target"
-      cd "$root/${dir}"
-      # Panic locations embed source paths; trim them to package-relative ones.
-      # Cargo would otherwise take every core in each of Nix's parallel builds.
-      cargo -Z trim-paths ${configArgs} \
-        --config 'profile.${profile}.trim-paths="all"' \
-        ${cargoArgs} --jobs "$NIX_BUILD_CORES"${lib.optionalString (rustcArgs != null) " -- ${rustcArgs}"}
-      runHook postBuild
-    '';
-    installPhase = ''
+    inherit name postInstall nativeBuildInputs;
+    passthru = {
+      inherit bins libraries vendor units;
+      plan = planFile;
+    };
+    buildCommand = ''
       runHook preInstall
-      built="$CARGO_TARGET_DIR/${target}/${profile}"
-      ${lib.concatMapStringsSep "\n" (bin: ''install -Dm755 "$built/${bin}" "$out/bin/${bin}"'') bins}
-      ${lib.concatMapStringsSep "\n" (
-        library: ''install -Dm755 "$built/lib${library}.so" "$out/lib/lib${library}.so"''
-      ) libraries}
+      find_unit() {
+        for unit in ${toString rootUnits}; do
+          for file in "$unit"/$1; do [ ! -e "$file" ] || { echo "$file"; return; }; done
+        done
+        echo "$1 was not built" >&2
+        return 1
+      }
+      ${lib.concatMapStringsSep "\n" (bin: ''file=$(find_unit "bin/${bin}"); install -Dm755 "$file" "$out/bin/${bin}"'') bins}
+      ${lib.concatMapStringsSep "\n" (library: ''
+        file=$(find_unit "lib/lib${library}.so" 2>/dev/null || find_unit "lib/lib${library}-*.so")
+        install -Dm755 "$file" "$out/lib/lib${library}.so"'') libraries}
       runHook postInstall
     '';
-    dontStrip = true;
-    dontPatchELF = true;
-    dontFixup = true;
   }
 )

@@ -246,6 +246,29 @@
           ++ (lib.subtractLists noStdTargetTriples targetTriples);
         in
         {
+          # lib.buildRustPackage on a workspace with a build script, a proc
+          # macro, two binaries and a cdylib.
+          rust-package =
+            let
+              package = self.lib.buildRustPackage {
+                inherit pkgs;
+                name = "crates-app";
+                src = ./nix/tests/crates;
+                lockFile = null;
+                target = "aarch64-unknown-scarlet";
+                package = "crates-app";
+                bins = [ "crates-app" "other-tool" ];
+                libraries = [ "crates_app" ];
+                env.CRATES_TEST_ENV = "crates-test-env";
+              };
+            in
+            pkgs.runCommand "scarlet-rust-package-check" { } ''
+              grep -q crates-shared-marker ${package}/bin/crates-app
+              grep -q crates-test-env ${package}/bin/other-tool
+              ${pkgs.llvmPackages_21.llvm}/bin/llvm-nm -D --defined-only \
+                ${package}/lib/libcrates_app.so | grep -q crates_app_answer
+              touch $out
+            '';
           manifest = pkgs.runCommand "scarlet-rust-toolchain-manifest-check" { } ''
             test -x ${toolchain}/bin/rustc
             test -x ${toolchain}/bin/cargo
