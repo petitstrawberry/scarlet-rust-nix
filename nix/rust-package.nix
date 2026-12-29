@@ -49,7 +49,8 @@
   # variables it names in its source.
   env ? { },
   nativeBuildInputs ? [ ],
-  # Runs before the requested binaries and cdylibs are compiled.
+  # Runs before the package's own build script, and before the requested
+  # binaries and cdylibs are compiled.
   preBuild ? "",
   postInstall ? "",
 }:
@@ -184,6 +185,13 @@ let
   ) plan.units;
 
   isRoot = index: lib.elem index plan.roots;
+  # Runs of the build script of the package being built.
+  rootScripts = lib.concatMap (
+    index:
+    lib.filter (dep: (lib.elemAt plan.units dep).kind == "run") (
+      map (dep: dep.unit) (lib.elemAt plan.units index).deps
+    )
+  ) plan.roots;
 
   buildUnit =
     index: unit:
@@ -232,7 +240,9 @@ let
           ++ nativeBuildInputs
         )
         ++ lib.optionals (root && preBuild != "") ([ pkgs.python3 ] ++ nativeBuildInputs);
-        buildCommand = "source ${./crate-unit.sh}";
+        buildCommand =
+          lib.optionalString (lib.elem index rootScripts && preBuild != "") "${preBuild}\n"
+          + "source ${./crate-unit.sh}";
         # The wrapper's -fzero-call-used-regs breaks C dependencies for Scarlet.
         hardeningDisable = [ "zerocallusedregs" ];
         RUSTC = "${toolchain}/bin/rustc";

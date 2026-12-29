@@ -261,6 +261,7 @@
                 bins = [ "crates-app" "other-tool" ];
                 libraries = [ "crates_app" ];
                 env.CRATES_TEST_ENV = "crates-test-env";
+                preBuild = "export CRATES_TEST_PRE_BUILD=yes";
               };
             in
             pkgs.runCommand "scarlet-rust-package-check" { } ''
