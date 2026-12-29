@@ -81,10 +81,21 @@ scarlet-rust-nix.lib.buildRustPackage {
 themselves (for example scarlet-sdk's `lib.mkKernel` as `cargoConfig`).
 
 The result holds `bin/<name>` for each binary and `lib/lib<name>.so` for a
-cdylib. Embedded source paths are trimmed. Cargo hashes the absolute path of
-a path dependency outside the workspace root into symbol names, so builds
-outside Linux's fixed `/build` directory run in a fixed directory below
-`/private/tmp/scarlet-rust-package`, one build per package name at a time.
+cdylib. Embedded source paths are trimmed.
+
+Cargo only plans the build: `nix/crate-plan.py` turns its unit graph into a
+plan, and every crate in it becomes a derivation that runs `rustc`. A crate's
+derivation depends on its own source and on what Cargo resolved for it
+(features, profile, flags and dependencies), so packages share compiled crates,
+also across projects with different lock files. After a change, only the changed
+crates and what depends on them are built again.
+
+- The plan is imported during evaluation, so evaluating a package needs
+  import from derivation and a builder for the evaluated system.
+- A local package is built from its own directory and the files its sources
+  name with a `"../..."` path.
+- `env` reaches a crate's build script if the script has build dependencies,
+  and otherwise only the crates that name the variable in their source.
 
 ## Updating the Rust fork revision
 

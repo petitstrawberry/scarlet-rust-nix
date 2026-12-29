@@ -18,26 +18,33 @@
 let
   inherit (pkgs) lib;
   locked = lockFile != null;
+  registry = "source-registry-0";
   # fetchCargoVendor keeps each Git source revision in its own directory, so a
   # lock may pin one crate at two revisions.
   vendored = pkgs.rustPlatform.fetchCargoVendor {
     inherit name hash;
     src = pkgs.runCommand "${name}-lock" { } "mkdir $out; cp ${lockFile} $out/Cargo.lock";
   };
-in
-pkgs.runCommand "${name}-sources" { } ''
-  vendor=$out
-  mkdir -p $vendor/.cargo $vendor/source-registry-0
-  ${lib.optionalString locked ''
-    for dir in ${vendored}/source-*; do
-      [ "$(basename "$dir")" = source-registry-0 ] || cp -R "$dir" "$vendor/"
+  # The crates alone, copied so that they hold no store path. Nix gives a
+  # source cut from a store path the references of that whole path, and with
+  # any reference each crate would differ with every lock file it appears in.
+  crates = pkgs.runCommand "${name}-crates" { } ''
+    vendor=$out
+    mkdir -p $vendor/${registry}
+    ${lib.optionalString locked ''
+      cp -RL ${vendored}/source-* $vendor/
+      chmod -R u+w $vendor
+    ''}
+    for crate in ${libraryVendor}/${registry}/*; do
+      [ -e "$vendor/${registry}/$(basename "$crate")" ] || cp -RL "$crate" "$vendor/${registry}/"
     done
-  ''}
-  for crate in ${lib.optionalString locked "${vendored}/source-registry-0/*"} ${libraryVendor}/source-registry-0/*; do
-    [ -e "$vendor/source-registry-0/$(basename "$crate")" ] || ln -s "$crate" "$vendor/source-registry-0/"
-  done
-  chmod -R u+w $vendor
-  ${fixup}
+    chmod -R u+w $vendor
+    ${fixup}
+  '';
+in
+pkgs.runCommand "${name}-sources" { passthru = { inherit crates; }; } ''
+  mkdir -p $out/.cargo
+  ln -s ${crates}/source-* $out/
   substitute ${if locked then vendored else libraryVendor}/.cargo/config.toml \
-    $vendor/.cargo/config.toml --subst-var-by vendor $vendor
+    $out/.cargo/config.toml --subst-var-by vendor ${crates}
 ''

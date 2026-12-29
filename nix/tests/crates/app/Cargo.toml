@@ -1,0 +1,12 @@
+[package]
+name = "crates-app"
+version = "1.2.3"
+edition = "2024"
+
+[lib]
+name = "crates_app"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+crates-support = { path = "../support", features = ["extra"] }
+crates-macros = { path = "../macros" }
