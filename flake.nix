@@ -254,7 +254,8 @@
                 inherit pkgs;
                 name = "crates-app";
                 src = ./nix/tests/crates;
-                lockFile = null;
+                # The lock has path dependencies only.
+                cargoHash = "sha256-tQIhVRABS81GbbkqL1adTPtghNzOJ2GqD+Z+6MOflyY=";
                 target = "aarch64-unknown-scarlet";
                 package = "crates-app";
                 bins = [ "crates-app" "other-tool" ];
